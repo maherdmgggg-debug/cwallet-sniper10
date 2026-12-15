@@ -1,0 +1,59 @@
+
+name: Build Shabakati APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Locate Android Project and Build
+        shell: bash
+        run: |
+          PROJECT_FILE=$(find . -name settings.gradle -not -path '*/.gradle/*' -print -quit)
+
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "ERROR: settings.gradle not found"
+            echo "Repository files:"
+            find . -maxdepth 4 -type f | head -100
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PROJECT_FILE")
+          echo "Project directory: $PROJECT_DIR"
+
+          gradle --no-daemon -p "$PROJECT_DIR" assembleDebug
+
+          APK=$(find "$PROJECT_DIR/app/build/outputs/apk/debug" -name '*.apk' -print -quit)
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK not generated"
+            exit 1
+          fi
+
+          cp "$APK" "$GITHUB_WORKSPACE/Shabakati.apk"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Shabakati-APK
+          path: Shabakati.apk
+          if-no-files-found: error
