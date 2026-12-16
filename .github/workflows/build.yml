@@ -1,0 +1,121 @@
+
+name: Build Soso V4.3 APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Extract Soso V4.3
+        run: |
+          ZIP_FILE="Soso_Android_V4_3_FIXED_UI_ARABIC.zip"
+
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: V4.3 ZIP not found in repository root"
+            exit 1
+          fi
+
+          mkdir -p .soso-build
+          unzip -o "$ZIP_FILE" -d .soso-build
+
+          SETTINGS=$(find .soso-build -type f -name settings.gradle | grep '/soso_v4_work/settings.gradle$' | head -n 1)
+
+          if [ -z "$SETTINGS" ]; then
+            echo "ERROR: settings.gradle not found"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$SETTINGS")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Project found at: $PROJECT_DIR"
+
+      - name: Set Java and Kotlin targets
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+
+          p = os.path.join(os.environ["PROJECT_DIR"], "app", "build.gradle")
+
+          with open(p, encoding="utf-8") as f:
+              s = f.read()
+
+          m = re.search(r"android\s*\{", s)
+          if not m:
+              raise SystemExit("Android block missing")
+
+          start = m.end()
+          depth = 1
+          i = start
+
+          while i < len(s) and depth:
+              if s[i] == "{":
+                  depth += 1
+              elif s[i] == "}":
+                  depth -= 1
+              i += 1
+
+          body = s[start:i-1]
+
+          block = """
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = '17'
+              }
+          """
+
+          if "compileOptions" not in body:
+              body += "\n" + block + "\n"
+
+          s = s[:start] + body + s[i-1:]
+
+          with open(p, "w", encoding="utf-8") as f:
+              f.write(s)
+          PY
+
+      - name: Build APK
+        run: |
+          gradle --no-daemon -p "$PROJECT_DIR" assembleDebug
+
+      - name: Find APK
+        run: |
+          APK=$(find "$PROJECT_DIR/app/build/outputs/apk" -type f -name '*.apk' | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK not found"
+            exit 1
+          fi
+
+          mkdir -p Soso-APK
+          cp "$APK" Soso-APK/Soso_V4_3.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Soso-V4.3-APK
+          path: Soso-APK/Soso_V4_3.apk
+          if-no-files-found: error
